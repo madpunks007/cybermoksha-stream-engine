@@ -12,6 +12,11 @@ on:
           - 'v3_dual'
           - 'week2_daily'
           - 'week1_daily'
+      auto_reconnect:
+        description: 'Auto-Reconnect on RTMP Drop (24/7 Forever)'
+        required: true
+        default: true
+        type: boolean
   schedule:
     # Autonomous Watchdog: runs every 15 minutes independently of the stream concurrency lock
     - cron: '*/15 * * * *'
@@ -188,54 +193,63 @@ jobs:
           ) &
           DISPATCH_PID=$!
 
-          FILTER_COMPLEX="[1:v]fps=30,split=2[v1][v2];[v1]scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,format=yuv420p[out_16x9];[v2]split=2[bg_src][fg_src];[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,gblur=sigma=35[bg];[fg_src]scale=1080:-2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='24/7 SYNTHWAVE RADIO':fontcolor=white:fontsize=54:x=(w-text_w)/2:y=190:shadowcolor=black@0.85:shadowx=2:shadowy=2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='Full Widescreen & Study Mixes on Channel':fontcolor=#cbd5e1:fontsize=30:x=(w-text_w)/2:y=268:shadowcolor=black@0.85:shadowx=2:shadowy=2,setsar=1,format=yuv420p[out_9x16]"
+          FILTER_9X16="[1:v]fps=30,split=2[bg_src][fg_src];[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,gblur=sigma=35[bg];[fg_src]scale=1080:-2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='24/7 SLEEP & LOFI RADIO':fontcolor=white:fontsize=54:x=(w-text_w)/2:y=190:shadowcolor=black@0.85:shadowx=2:shadowy=2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='Full Study & Ambient Mixes on Channel':fontcolor=#cbd5e1:fontsize=30:x=(w-text_w)/2:y=268:shadowcolor=black@0.85:shadowx=2:shadowy=2,setsar=1,format=yuv420p[out_9x16]"
+          AUTO_RECONNECT="${{ github.event.inputs.auto_reconnect || 'true' }}"
 
-          RAPID_FAILS=0
-          USE_DUAL=true
-          if [ -z "$YOUTUBE_VERTICAL_STREAM_KEY" ]; then
-            echo "[!] YOUTUBE_VERTICAL_STREAM_KEY not set — streaming 16:9 solo."
-            USE_DUAL=false
-          fi
-
-          while true; do
-            NOW=$(date +%s)
-            REMAINING=$((TARGET_END - NOW))
-            if [ $REMAINING -le 15 ]; then
-              echo "[+] Target stream cycle reached ($REMAINING seconds left). Handing over."
-              break
-            fi
-
-            ITER_START=$(date +%s)
-            if [ "$USE_DUAL" = true ]; then
-              echo "[*] Dual-Stream Live (16:9 + 9:16 Shorts) | ${REMAINING}s remaining..."
-              ffmpeg -loglevel warning -fflags +genpts -re -stream_loop -1 -i "$SELECTED_VIDEO" -re -stream_loop -1 -i "assets/blue.mp4" \
-                -threads 0 -filter_complex "$FILTER_COMPLEX" \
-                -map "[out_16x9]" -map 0:a -t "$REMAINING" -c:v libx264 -preset superfast -b:v 4500k -maxrate 4500k -bufsize 9000k -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k -ar 44100 -flvflags no_duration_filesize -f flv "rtmp://${HOST}/live2/${YOUTUBE_STREAM_KEY}" \
-                -map "[out_9x16]" -map 0:a -t "$REMAINING" -c:v libx264 -preset superfast -b:v 3000k -maxrate 3000k -bufsize 6000k -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k -ar 44100 -flvflags no_duration_filesize -f flv "rtmp://${HOST}/live2/${YOUTUBE_VERTICAL_STREAM_KEY}" || true
-            else
-              echo "[*] Single-Stream Live (16:9 Fallback) | ${REMAINING}s remaining..."
-              ffmpeg -loglevel warning -fflags +genpts -re -stream_loop -1 -i "$SELECTED_VIDEO" -re -stream_loop -1 -i "assets/blue.mp4" \
-                -map 1:v -map 0:a -t "$REMAINING" -vf "fps=30,scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,format=yuv420p" \
-                -c:v libx264 -preset superfast -b:v 4500k -maxrate 4500k -bufsize 9000k -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k -ar 44100 -flvflags no_duration_filesize -f flv "rtmp://${HOST}/live2/${YOUTUBE_STREAM_KEY}" || true
-            fi
-
-            ITER_DUR=$(( $(date +%s) - ITER_START ))
-            NOW=$(date +%s)
-            REMAINING=$((TARGET_END - NOW))
-            if [ $REMAINING -gt 15 ]; then
-              if [ $ITER_DUR -lt 10 ] && [ "$USE_DUAL" = true ]; then
-                RAPID_FAILS=$((RAPID_FAILS + 1))
-                echo "[!] Rapid disconnect ($ITER_DUR s, fail #$RAPID_FAILS)."
-                if [ $RAPID_FAILS -ge 3 ]; then
-                  echo "[!] Vertical RTMP hiccup detected 3x in a row — falling back to 16:9 solo so main stream stays protected!"
-                  USE_DUAL=false
-                fi
-              else
-                RAPID_FAILS=0
+          run_16x9_stream() {
+            while true; do
+              NOW=$(date +%s)
+              REMAINING=$((TARGET_END - NOW))
+              if [ $REMAINING -le 15 ]; then
+                echo "[+] 16:9 Stream cycle reached ($REMAINING s left). Handing over."
+                break
               fi
-              sleep 2
-            fi
-          done
+              echo "[*] 16:9 Study Stream Live (assets/study.mp4) | ${REMAINING}s remaining..."
+              ffmpeg -loglevel warning -fflags +genpts -re -stream_loop -1 -i "$SELECTED_VIDEO" -re -stream_loop -1 -i "assets/study.mp4" \
+                -map 1:v -map 0:a -t "$REMAINING" -vf "fps=30,scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,setsar=1,format=yuv420p" \
+                -c:v libx264 -preset superfast -b:v 4500k -maxrate 4500k -bufsize 9000k -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k -ar 44100 \
+                -rw_timeout 15000000 -flvflags no_duration_filesize -f flv "rtmp://${HOST}/live2/${YOUTUBE_STREAM_KEY}" || true
+              if [ "$AUTO_RECONNECT" != "true" ]; then
+                echo "[!] 16:9 Stream ended and auto_reconnect=false."
+                break
+              fi
+              echo "[!] 16:9 RTMP disconnected — auto-reconnecting in 3s..."
+              sleep 3
+            done
+          }
+
+          run_9x16_shorts_stream() {
+            while true; do
+              NOW=$(date +%s)
+              REMAINING=$((TARGET_END - NOW))
+              if [ $REMAINING -le 15 ]; then
+                echo "[+] 9:16 Shorts Stream cycle reached ($REMAINING s left). Handing over."
+                break
+              fi
+              echo "[*] 9:16 Shorts Stream Live (assets/sleep.mp4 centered + blurred bg) | ${REMAINING}s remaining..."
+              ffmpeg -loglevel warning -fflags +genpts -re -stream_loop -1 -i "$SELECTED_VIDEO" -re -stream_loop -1 -i "assets/sleep.mp4" \
+                -threads 0 -filter_complex "$FILTER_9X16" \
+                -map "[out_9x16]" -map 0:a -t "$REMAINING" -c:v libx264 -preset superfast -b:v 3000k -maxrate 3000k -bufsize 6000k -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k -ar 44100 \
+                -rw_timeout 15000000 -flvflags no_duration_filesize -f flv "rtmp://${HOST}/live2/${YOUTUBE_VERTICAL_STREAM_KEY}" || true
+              if [ "$AUTO_RECONNECT" != "true" ]; then
+                echo "[!] 9:16 Shorts Stream ended and auto_reconnect=false."
+                break
+              fi
+              echo "[!] 9:16 Shorts RTMP disconnected — auto-reconnecting in 3s..."
+              sleep 3
+            done
+          }
+
+          run_16x9_stream &
+          P1=$!
+          if [ -n "$YOUTUBE_VERTICAL_STREAM_KEY" ]; then
+            run_9x16_shorts_stream &
+            P2=$!
+            wait $P1 $P2 || true
+          else
+            echo "[!] YOUTUBE_VERTICAL_STREAM_KEY not set — streaming 16:9 solo."
+            wait $P1 || true
+          fi
 
           wait $DISPATCH_PID 2>/dev/null || true
 
