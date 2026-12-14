@@ -135,7 +135,7 @@ jobs:
           python3 rotate_broadcast.py
 
   rotate:
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.rotate_now == 'true'
+    if: (github.event_name == 'schedule' && endsWith(github.event.schedule, '13 * * *')) || (github.event_name == 'workflow_dispatch' && inputs.rotate_now == true)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -153,7 +153,7 @@ jobs:
           python3 rotate_broadcast.py
 
   stream:
-    if: github.event_name != 'schedule' && github.event.inputs.rotate_now != 'true'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     concurrency:
