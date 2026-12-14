@@ -17,6 +17,11 @@ on:
         required: true
         default: true
         type: boolean
+      rotate_now:
+        description: 'Rotate 24h YouTube Live Broadcasts Only (does not restart FFmpeg)'
+        required: false
+        default: false
+        type: boolean
   schedule:
     # Autonomous Watchdog: runs every 15 minutes independently of the stream concurrency lock
     - cron: '*/15 * * * *'
@@ -100,8 +105,55 @@ jobs:
                   print('[+] Stream healthy! Watchdog exiting cleanly.')
           EOF
 
+      - name: Check Daily Rotation Window (13:00-13:14 UTC / 6:30 PM IST)
+        id: rotation_window
+        run: |
+          HOUR=$(date -u +%H)
+          MIN=$(date -u +%M)
+          if [ "$HOUR" = "13" ] && [ "$MIN" -lt 15 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "[*] Inside 13:00-13:14 UTC daily rotation window (${HOUR}:${MIN} UTC)."
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "[*] Outside daily rotation window (current UTC: ${HOUR}:${MIN}). Skipping rotation."
+          fi
+
+      - name: Checkout Code for Daily Rotation
+        if: steps.rotation_window.outputs.run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Run 24-Hour Fresh Broadcast Rotation
+        if: steps.rotation_window.outputs.run == 'true'
+        env:
+          YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
+        run: |
+          if [ -z "$YOUTUBE_OAUTH_TOKEN_JSON" ]; then
+            echo "[!] 13:00 UTC rotation window reached, but YOUTUBE_OAUTH_TOKEN_JSON secret is not set — skipping."
+            exit 0
+          fi
+          pip install -q google-api-python-client google-auth google-auth-httplib2
+          python3 rotate_broadcast.py
+
+  rotate:
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.rotate_now == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      - name: Run Manual Broadcast Rotation
+        env:
+          YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
+        run: |
+          if [ -z "$YOUTUBE_OAUTH_TOKEN_JSON" ]; then
+            echo "[-] ERROR: YOUTUBE_OAUTH_TOKEN_JSON secret is not set!"
+            exit 1
+          fi
+          pip install -q google-api-python-client google-auth google-auth-httplib2
+          python3 rotate_broadcast.py
+
   stream:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && github.event.inputs.rotate_now != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     concurrency:
