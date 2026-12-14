@@ -319,7 +319,8 @@ def main():
     idx = args.theme_idx if args.theme_idx is not None else (run_num % len(THEME_CATALOG))
     theme = THEME_CATALOG[idx % len(THEME_CATALOG)]
     slug = theme["slug"]
-    thumb_path = os.path.join(THUMBS_DIR, f"thumb_{slug}.jpg")
+    thumb_16x9 = os.path.join(THUMBS_DIR, f"thumb_{slug}.jpg")
+    thumb_9x16 = os.path.join(THUMBS_DIR, f"live_9x16_{slug}.jpg")
     tags = list(dict.fromkeys(BASE_TAGS + theme["tags"]))
 
     desc_16x9 = (
@@ -334,10 +335,10 @@ def main():
         f"#shorts #lofi #cyberlofi #studybeats #cybermoksha"
     )
 
-    print(f"[*] Rotating to theme [{idx}]: {slug} (thumb: {os.path.basename(thumb_path)})")
+    print(f"[*] Rotating to theme [{idx}]: {slug} (thumbs: {os.path.basename(thumb_16x9)} / {os.path.basename(thumb_9x16)})")
     close_and_unlist_active_broadcasts(yt)
-    id_16x9 = create_and_bind_broadcast(yt, theme["title_16x9"], desc_16x9, tags, STREAM_ID_16X9, thumbnail_path=thumb_path)
-    id_9x16 = create_and_bind_broadcast(yt, theme["title_9x16"], desc_9x16, tags + ["shorts"], STREAM_ID_9X16, thumbnail_path=thumb_path)
+    id_16x9 = create_and_bind_broadcast(yt, theme["title_16x9"], desc_16x9, tags, STREAM_ID_16X9, thumbnail_path=thumb_16x9)
+    id_9x16 = create_and_bind_broadcast(yt, theme["title_9x16"], desc_9x16, tags + ["shorts"], STREAM_ID_9X16, thumbnail_path=thumb_9x16)
 
     pl_id = ensure_live_playlist(yt)
     add_to_playlist(yt, pl_id, id_16x9)
