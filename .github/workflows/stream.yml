@@ -106,21 +106,27 @@ jobs:
                   print('[+] Stream healthy! Watchdog exiting cleanly.')
           EOF
 
-      - name: Check Daily Rotation Window (13:00-13:14 UTC / 6:30 PM IST)
+      - name: Check Daily Rotation & Hourly Chat Check-In Windows
         id: rotation_window
         run: |
           HOUR=$(date -u +%H)
           MIN=$(date -u +%M)
           if [ "$HOUR" = "13" ] && [ "$MIN" -lt 15 ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "chat=false" >> "$GITHUB_OUTPUT"
             echo "[*] Inside 13:00-13:14 UTC daily rotation window (${HOUR}:${MIN} UTC)."
+          elif [ "$MIN" -lt 15 ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "chat=true" >> "$GITHUB_OUTPUT"
+            echo "[*] Inside hourly live chat check-in window (${HOUR}:${MIN} UTC)."
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "[*] Outside daily rotation window (current UTC: ${HOUR}:${MIN}). Skipping rotation."
+            echo "chat=false" >> "$GITHUB_OUTPUT"
+            echo "[*] Outside rotation/chat windows (current UTC: ${HOUR}:${MIN})."
           fi
 
-      - name: Checkout Code for Daily Rotation
-        if: steps.rotation_window.outputs.run == 'true'
+      - name: Checkout Code for Rotation or Chat Check-In
+        if: steps.rotation_window.outputs.run == 'true' || steps.rotation_window.outputs.chat == 'true'
         uses: actions/checkout@v4
 
       - name: Run 24-Hour Fresh Broadcast Rotation
@@ -129,11 +135,23 @@ jobs:
           YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
         run: |
           if [ -z "$YOUTUBE_OAUTH_TOKEN_JSON" ]; then
-            echo "[!] 13:00 UTC rotation window reached, but YOUTUBE_OAUTH_TOKEN_JSON secret is not set — skipping."
+            echo "[!] YOUTUBE_OAUTH_TOKEN_JSON secret is not set — skipping."
             exit 0
           fi
           pip install -q google-api-python-client google-auth google-auth-httplib2
           python3 rotate_broadcast.py
+
+      - name: Post Hourly Live Chat Study Check-In
+        if: steps.rotation_window.outputs.chat == 'true'
+        env:
+          YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
+        run: |
+          if [ -z "$YOUTUBE_OAUTH_TOKEN_JSON" ]; then
+            echo "[!] YOUTUBE_OAUTH_TOKEN_JSON secret is not set — skipping."
+            exit 0
+          fi
+          pip install -q google-api-python-client google-auth google-auth-httplib2
+          python3 rotate_broadcast.py --chat-checkin
 
   rotate:
     if: (github.event_name == 'schedule' && endsWith(github.event.schedule, '13 * * *')) || (github.event_name == 'workflow_dispatch' && inputs.rotate_now == true)

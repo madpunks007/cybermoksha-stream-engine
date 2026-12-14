@@ -1,24 +1,18 @@
 """
-24-Hour Fresh YouTube Broadcast Rotation Timer for CYBERMOKSHA.
+24-Hour Fresh YouTube Broadcast Rotation + Discovery Boost Engine for CYBERMOKSHA.
 
-Actions performed on each rotation:
-1. Find any currently active `live` broadcasts on channel UCN9dBYToqkaQEP5MihFRG_Q,
-   transition them to `complete`, and immediately set their privacy to `unlisted`
-   so accumulated views and watch-hours are preserved without cluttering the Videos tab.
-2. Create two brand-new public YouTube Live Broadcasts (Category: Music = 10):
-   - 16:9 horizontal stream (custom thumbnail from assets/thumbnail_16x9.jpg)
-   - 9:16 vertical Shorts live stream
-3. Bind both new broadcasts to the existing persistent liveStream IDs so the
-   running FFmpeg dual-stream connects seamlessly with zero downtime.
-
-Requires OAuth credentials JSON with scope `https://www.googleapis.com/auth/youtube`
-supplied via env var `YOUTUBE_OAUTH_TOKEN_JSON` (GitHub Actions secret) or local file
-`--token-file`.
+Includes 4 automated YouTube Live Feed & Discovery boosts:
+1. Theme-matched high-CTR Title & Custom Thumbnail (`assets/thumbs/thumb_<theme>.jpg`).
+2. Auto-links recent/scheduled Shorts descriptions to the active Live Broadcast URL.
+3. Automated Welcome & Study Check-In Chat Bot (`liveChatMessages.insert`).
+4. Optimized SEO tags, Music category (10), selfDeclaredMadeForKids=False, and auto-adds
+   each day's active stream to the public "24/7 Cozy Cyber-LoFi Live Radio" playlist.
 """
 
 import argparse
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -28,26 +22,71 @@ from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
 CHANNEL_ID = "UCN9dBYToqkaQEP5MihFRG_Q"
-STREAM_ID_16X9 = "N9dBYToqkaQEP5MihFRG_Q1795449764065213"      # Default stream key (16:9)
-STREAM_ID_9X16 = "N9dBYToqkaQEP5MihFRG_Q1795723255731313"      # Vertical Shorts 9:16 24/7
+STREAM_ID_16X9 = "N9dBYToqkaQEP5MihFRG_Q1795449764065213"  # Default stream key (16:9)
+STREAM_ID_9X16 = "N9dBYToqkaQEP5MihFRG_Q1795723255731313"  # Vertical Shorts 9:16 24/7
+PLAYLIST_TITLE = "24/7 Cozy Cyber-LoFi Live Radio"
 
-TITLE_16X9 = "lofi hip hop radio 📚 beats to relax/study to 24/7 | Cozy Rain & Fireplace Beats 🌧️🔥"
-DESC_16X9 = (
-    "Welcome to CYBERMOKSHA — 24/7 cozy lofi hip hop radio, rainy fireplace ambience, "
-    "and zero-distraction beats to relax, study, code, or sleep to.\n\n"
-    "No mid-roll ads. Always live.\n"
-    "#lofi #lofihiphop #studybeats #deepwork #rainyfireplace #cybermoksha"
-)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+THUMBS_DIR = os.path.join(BASE_DIR, "assets", "thumbs")
 
-TITLE_9X16 = "24/7 Cozy Cyber-LoFi Radio 🎧 Rainy Study & Sleep Beats #shorts #lofi"
-DESC_9X16 = (
-    "24/7 Cozy Cyber-LoFi Radio for late-night studying, coding, and deep sleep.\n"
-    "Full widescreen stream live on CYBERMOKSHA!\n"
-    "#shorts #lofi #cyberlofi #studybeats #sleepmusic #cybermoksha"
-)
+THEME_CATALOG = [
+    {
+        "slug": "demon",
+        "title_16x9": "24/7 Rainy Tokyo Demon Lofi 🌧️ Beats to Study / Relax / Sleep To [Live Radio]",
+        "title_9x16": "24/7 Dark Synthwave & Cyber-LoFi Radio 😈🎧 Deep Focus Beats #shorts #lofi",
+        "tags": ["dark synthwave", "demon lofi", "cyber phonk"],
+    },
+    {
+        "slug": "snow",
+        "title_16x9": "24/7 Cozy Winter Snowfall Lofi ❄️ Soft Piano & Sleep Beats [Live Radio]",
+        "title_9x16": "24/7 Cozy Winter Snowfall Lofi ❄️ Sleep & Study Piano #shorts #lofi",
+        "tags": ["winter lofi", "snowfall lofi", "cozy piano"],
+    },
+    {
+        "slug": "treehouse",
+        "title_16x9": "24/7 Rainy Rooftop Treehouse Lofi 🌧️ Cozy Rhodes Beats to Study / Sleep To [Live Radio]",
+        "title_9x16": "24/7 Rainy Rooftop Hideout Lofi 🌧️☕ Chill Study Beats #shorts #lofi",
+        "tags": ["rainy lofi", "rooftop lofi", "rhodes chillhop"],
+    },
+    {
+        "slug": "neon",
+        "title_16x9": "24/7 Midnight Neon Cyber-LoFi 💜 Rainy Coding & Deep Work Beats [Live Radio]",
+        "title_9x16": "24/7 Neon Loft Rainy Cyber-LoFi 💜🌧️ Coding & Focus #shorts #lofi",
+        "tags": ["neon lofi", "cyberpunk lofi", "coding music"],
+    },
+    {
+        "slug": "beach",
+        "title_16x9": "24/7 Golden Ocean Waves Lofi 🌊 Peaceful Beach Beats to Relax / Study To [Live Radio]",
+        "title_9x16": "24/7 Ocean Waves & Sunlit Lofi 🌊☀️ Peaceful Chill #shorts #lofi",
+        "tags": ["ocean waves lofi", "beach lofi", "peaceful chill"],
+    },
+    {
+        "slug": "animeman",
+        "title_16x9": "24/7 Golden Hour Study Lofi 🎧 Deep Focus Beats for Coding / Reading / Work [Live Radio]",
+        "title_9x16": "24/7 Golden Hour Flow State Lofi 🎧☀️ Study & Coding #shorts #lofi",
+        "tags": ["golden hour lofi", "deep focus music", "study with me"],
+    },
+]
 
-THUMBNAIL_16X9 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "thumbnail_16x9.jpg")
-REQUIRED_SCOPES = ["https://www.googleapis.com/auth/youtube"]
+BASE_TAGS = [
+    "lofi hip hop radio",
+    "beats to relax study to",
+    "24/7 lofi radio",
+    "study music",
+    "sleep music",
+    "anime lofi",
+    "cyber lofi",
+    "zero distraction music",
+    "no mid roll ads",
+    "cybermoksha",
+]
+
+CHAT_PROMPTS = [
+    "🎧 Welcome to @CYBERMOKSHA247! What are you studying, coding, or working on right now? Drop your city in chat! 🌍☕",
+    "🌧️ Take a deep breath — you've got this. How many hours into your focus session are you? Let's keep going together! 🔥",
+    "✨ Need a reset? Hydrate, relax your shoulders, and stay in flow. Say hi in chat & share today's goal! 📚💻",
+    "☕ Late-night grinders & peaceful sleepers welcome! Rate your vibe 1–10 right now in chat 🌙🎶",
+]
 
 
 def load_youtube_client(token_file=None):
@@ -58,7 +97,7 @@ def load_youtube_client(token_file=None):
         with open(token_file, "r", encoding="utf-8") as f:
             token_data = json.load(f)
     else:
-        print("[-] ERROR: Neither YOUTUBE_OAUTH_TOKEN_JSON env var nor --token-file was provided.")
+        print("[-] ERROR: Neither YOUTUBE_OAUTH_TOKEN_JSON env var nor --token-file provided.")
         sys.exit(1)
 
     scopes = token_data.get("scopes", [])
@@ -66,8 +105,7 @@ def load_youtube_client(token_file=None):
         "https://www.googleapis.com/auth/youtube",
         "https://www.googleapis.com/auth/youtube.force-ssl",
     )):
-        print(f"[-] ERROR: Token scopes lack YouTube live write permission. Found: {scopes}")
-        print("    Re-authorize with scope: https://www.googleapis.com/auth/youtube")
+        print(f"[-] ERROR: Token scopes lack YouTube write permission. Found: {scopes}")
         sys.exit(2)
 
     creds = Credentials.from_authorized_user_info(token_data)
@@ -86,129 +124,233 @@ def close_and_unlist_active_broadcasts(yt):
     print(f"[*] Found {len(active)} active broadcast(s) to rotate.")
     for bc in active:
         bid = bc["id"]
-        title = bc["snippet"].get("title", "")
-        print(f"  -> Completing active broadcast: {bid} | {title}")
+        print(f"  -> Completing active broadcast: {bid}")
         try:
-            yt.liveBroadcasts().transition(
-                broadcastStatus="complete",
-                id=bid,
-                part="id,status",
-            ).execute()
+            yt.liveBroadcasts().transition(broadcastStatus="complete", id=bid, part="id,status").execute()
         except Exception as e:
             print(f"     [!] transition(complete) warning for {bid}: {e}")
         try:
             yt.videos().update(
                 part="status",
-                body={
-                    "id": bid,
-                    "status": {
-                        "privacyStatus": "unlisted",
-                        "selfDeclaredMadeForKids": False,
-                    },
-                },
+                body={"id": bid, "status": {"privacyStatus": "unlisted", "selfDeclaredMadeForKids": False}},
             ).execute()
             print(f"     [+] Archived {bid} as UNLISTED (views & watch-hours preserved).")
         except Exception as e:
             print(f"     [!] unlisted update warning for {bid}: {e}")
 
 
-def create_and_bind_broadcast(yt, title, description, stream_id, thumbnail_path=None):
+def ensure_live_playlist(yt):
+    pls = yt.playlists().list(part="id,snippet", mine=True, maxResults=50).execute().get("items", [])
+    for pl in pls:
+        if pl["snippet"]["title"].strip().lower() == PLAYLIST_TITLE.lower():
+            return pl["id"]
+    created = yt.playlists().insert(
+        part="snippet,status",
+        body={
+            "snippet": {
+                "title": PLAYLIST_TITLE,
+                "description": "24/7 Cozy Cyber-LoFi, Rain, Study, Coding & Sleep Live Radio broadcasts on @CYBERMOKSHA247.",
+            },
+            "status": {"privacyStatus": "public"},
+        },
+    ).execute()
+    print(f"[+] Created public playlist: {PLAYLIST_TITLE} ({created['id']})")
+    return created["id"]
+
+
+def add_to_playlist(yt, playlist_id, video_id):
+    try:
+        yt.playlistItems().insert(
+            part="snippet",
+            body={
+                "snippet": {
+                    "playlistId": playlist_id,
+                    "resourceId": {"kind": "youtube#video", "videoId": video_id},
+                }
+            },
+        ).execute()
+        print(f"  [+] Added {video_id} to playlist {PLAYLIST_TITLE}")
+    except Exception as e:
+        print(f"  [!] Playlist add warning for {video_id}: {e}")
+
+
+def create_and_bind_broadcast(yt, title, description, tags, stream_id, thumbnail_path=None):
     scheduled_start = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    body = {
-        "snippet": {
-            "title": title[:100],
-            "description": description,
-            "scheduledStartTime": scheduled_start,
-        },
-        "status": {
-            "privacyStatus": "public",
-            "selfDeclaredMadeForKids": False,
-        },
-        "contentDetails": {
-            "enableAutoStart": True,
-            "enableAutoStop": False,
-            "enableDvr": True,
-            "monitorStream": {"enableMonitorStream": False},
-        },
-    }
     bc = yt.liveBroadcasts().insert(
         part="snippet,status,contentDetails",
-        body=body,
+        body={
+            "snippet": {"title": title[:100], "description": description, "scheduledStartTime": scheduled_start},
+            "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
+            "contentDetails": {
+                "enableAutoStart": True,
+                "enableAutoStop": False,
+                "enableDvr": True,
+                "monitorStream": {"enableMonitorStream": False},
+            },
+        },
     ).execute()
     bid = bc["id"]
     print(f"[+] Created broadcast: {bid} | {title}")
 
-    # Set categoryId=10 (Music) via videos.update
     try:
         yt.videos().update(
-            part="snippet",
+            part="snippet,status",
             body={
                 "id": bid,
-                "snippet": {
-                    "title": title[:100],
-                    "description": description,
-                    "categoryId": "10",
-                },
+                "snippet": {"title": title[:100], "description": description, "tags": tags[:30], "categoryId": "10"},
+                "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False},
             },
         ).execute()
     except Exception as e:
-        print(f"  [!] categoryId update warning for {bid}: {e}")
+        print(f"  [!] SEO update warning for {bid}: {e}")
 
-    # Bind to existing persistent liveStream ID
-    yt.liveBroadcasts().bind(
-        part="id,contentDetails",
-        id=bid,
-        streamId=stream_id,
-    ).execute()
-    print(f"  [+] Bound {bid} -> stream {stream_id} (enableAutoStart=True)")
+    yt.liveBroadcasts().bind(part="id,contentDetails", id=bid, streamId=stream_id).execute()
+    print(f"  [+] Bound {bid} -> stream {stream_id}")
 
-    # Upload optional custom thumbnail
     if thumbnail_path and os.path.exists(thumbnail_path):
         try:
-            yt.thumbnails().set(
-                videoId=bid,
-                media_body=MediaFileUpload(thumbnail_path, mimetype="image/jpeg"),
-            ).execute()
-            print(f"  [+] Uploaded custom thumbnail: {thumbnail_path}")
+            yt.thumbnails().set(videoId=bid, media_body=MediaFileUpload(thumbnail_path, mimetype="image/jpeg")).execute()
+            print(f"  [+] Uploaded theme thumbnail: {os.path.basename(thumbnail_path)}")
         except Exception as e:
-            print(f"  [!] Thumbnail upload warning for {bid}: {e}")
+            print(f"  [!] Thumbnail warning for {bid}: {e}")
 
     return bid
 
 
+def link_recent_shorts_to_live(yt, id_16x9, id_9x16):
+    """Update recent/scheduled Shorts descriptions with direct active Live Stream URLs."""
+    try:
+        ch = yt.channels().list(part="contentDetails", mine=True).execute()["items"][0]
+        uploads_id = ch["contentDetails"]["relatedPlaylists"]["uploads"]
+        items = yt.playlistItems().list(part="contentDetails", playlistId=uploads_id, maxResults=15).execute().get("items", [])
+        vids = [it["contentDetails"]["videoId"] for it in items]
+        if not vids:
+            return
+        details = yt.videos().list(part="id,snippet,contentDetails", id=",".join(vids)).execute().get("items", [])
+        funnel_block = (
+            f"\n\n🔴 JOIN LIVE NOW:\n"
+            f"• 9:16 Shorts Live: https://youtu.be/{id_9x16}\n"
+            f"• 24/7 Widescreen Radio: https://youtu.be/{id_16x9}"
+        )
+        updated = 0
+        for v in details:
+            vid = v["id"]
+            if vid in (id_16x9, id_9x16):
+                continue
+            sn = v["snippet"]
+            dur = v["contentDetails"].get("duration", "")
+            is_short = "#shorts" in sn.get("title", "").lower() or "#shorts" in sn.get("description", "").lower() or (
+                bool(re.match(r"^PT([1-5]?\dS|1M)$", dur))
+            )
+            if not is_short:
+                continue
+            desc = re.sub(r"\n\n🔴 JOIN LIVE NOW:.*$", "", sn.get("description", ""), flags=re.S).strip()
+            new_desc = (desc + funnel_block)[:5000]
+            try:
+                yt.videos().update(
+                    part="snippet",
+                    body={
+                        "id": vid,
+                        "snippet": {
+                            "title": sn["title"],
+                            "description": new_desc,
+                            "categoryId": sn.get("categoryId", "10"),
+                            "tags": sn.get("tags", []),
+                        },
+                    },
+                ).execute()
+                updated += 1
+            except Exception as e:
+                print(f"  [!] Short link warning for {vid}: {e}")
+        print(f"[+] Linked {updated} recent/scheduled Short(s) to active Live Broadcasts.")
+    except Exception as e:
+        print(f"[!] link_recent_shorts_to_live warning: {e}")
+
+
+def post_live_chat_checkin(yt, msg_text=None):
+    """Post an engaging welcome/study check-in prompt in every active broadcast's live chat."""
+    if not msg_text:
+        idx = int(datetime.now(timezone.utc).timestamp() // 3600) % len(CHAT_PROMPTS)
+        msg_text = CHAT_PROMPTS[idx]
+    res = yt.liveBroadcasts().list(part="id,snippet,status", broadcastStatus="active", maxResults=10).execute()
+    active = res.get("items", [])
+    print(f"[*] Posting live chat check-in to {len(active)} active broadcast(s)...")
+    for bc in active:
+        bid = bc["id"]
+        chat_id = bc["snippet"].get("liveChatId")
+        if not chat_id:
+            continue
+        try:
+            yt.liveChatMessages().insert(
+                part="snippet",
+                body={
+                    "snippet": {
+                        "liveChatId": chat_id,
+                        "type": "textMessageEvent",
+                        "textMessageDetails": {"messageText": msg_text},
+                    }
+                },
+            ).execute()
+            print(f"  [+] Posted check-in to {bid} chat ({chat_id})")
+        except Exception as e:
+            print(f"  [!] Chat post warning for {bid}: {e}")
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Rotate CYBERMOKSHA 24/7 YouTube Live Broadcasts")
-    parser.add_argument("--token-file", default=None, help="Path to local OAuth token JSON")
-    parser.add_argument("--dry-run", action="store_true", help="Only inspect active broadcasts without modifying")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--token-file", default=None)
+    parser.add_argument("--theme-idx", type=int, default=None, help="0-5 theme index (defaults to GITHUB_RUN_NUMBER % 6)")
+    parser.add_argument("--chat-checkin", action="store_true", help="Only post a live chat check-in prompt")
     args = parser.parse_args()
 
     yt = load_youtube_client(token_file=args.token_file)
-
     ch = yt.channels().list(part="id,snippet", mine=True).execute()
     items = ch.get("items", [])
     if not items or items[0]["id"] != CHANNEL_ID:
-        print(f"[-] ERROR: Authenticated channel mismatch. Expected {CHANNEL_ID}, got {items}")
+        print(f"[-] ERROR: Channel mismatch. Expected {CHANNEL_ID}, got {items}")
         sys.exit(3)
     print(f"[*] Authenticated as {items[0]['snippet']['title']} ({CHANNEL_ID})")
 
-    if args.dry_run:
-        res = yt.liveBroadcasts().list(
-            part="id,snippet,status,contentDetails",
-            broadcastStatus="active",
-            maxResults=25,
-        ).execute()
-        print(f"[DRY RUN] Active broadcasts: {len(res.get('items', []))}")
-        for b in res.get("items", []):
-            print(f"  - {b['id']} | stream={b['contentDetails'].get('boundStreamId')} | {b['snippet'].get('title')}")
+    if args.chat_checkin:
+        post_live_chat_checkin(yt)
         return
 
-    close_and_unlist_active_broadcasts(yt)
-    id_16x9 = create_and_bind_broadcast(yt, TITLE_16X9, DESC_16X9, STREAM_ID_16X9, thumbnail_path=THUMBNAIL_16X9)
-    id_9x16 = create_and_bind_broadcast(yt, TITLE_9X16, DESC_9X16, STREAM_ID_9X16, thumbnail_path=None)
+    run_num = int(os.environ.get("GITHUB_RUN_NUMBER", "0"))
+    idx = args.theme_idx if args.theme_idx is not None else (run_num % len(THEME_CATALOG))
+    theme = THEME_CATALOG[idx % len(THEME_CATALOG)]
+    slug = theme["slug"]
+    thumb_path = os.path.join(THUMBS_DIR, f"thumb_{slug}.jpg")
+    tags = list(dict.fromkeys(BASE_TAGS + theme["tags"]))
 
-    print("\n=== ROTATION COMPLETE ===")
-    print(f"  16:9 Broadcast ID : {id_16x9} -> stream {STREAM_ID_16X9}")
-    print(f"  9:16 Broadcast ID : {id_9x16} -> stream {STREAM_ID_9X16}")
+    desc_16x9 = (
+        f"Welcome to @CYBERMOKSHA247 — 24/7 {slug.title()} Cyber-LoFi Radio.\n"
+        f"Zero Distraction. No Mid-Roll Ads. Built for deep work, studying, coding & peaceful sleep.\n\n"
+        f"What are you working on today? Drop your goal & city in live chat! 🌍☕\n"
+        f"#lofi #cyberlofi #studybeats #deepwork #sleepmusic #cybermoksha"
+    )
+    desc_9x16 = (
+        f"24/7 Cozy {slug.title()} Cyber-LoFi Radio on @CYBERMOKSHA247!\n"
+        f"Full widescreen study & sleep mixes live on our channel.\n"
+        f"#shorts #lofi #cyberlofi #studybeats #cybermoksha"
+    )
+
+    print(f"[*] Rotating to theme [{idx}]: {slug} (thumb: {os.path.basename(thumb_path)})")
+    close_and_unlist_active_broadcasts(yt)
+    id_16x9 = create_and_bind_broadcast(yt, theme["title_16x9"], desc_16x9, tags, STREAM_ID_16X9, thumbnail_path=thumb_path)
+    id_9x16 = create_and_bind_broadcast(yt, theme["title_9x16"], desc_9x16, tags + ["shorts"], STREAM_ID_9X16, thumbnail_path=thumb_path)
+
+    pl_id = ensure_live_playlist(yt)
+    add_to_playlist(yt, pl_id, id_16x9)
+    add_to_playlist(yt, pl_id, id_9x16)
+
+    link_recent_shorts_to_live(yt, id_16x9, id_9x16)
+    post_live_chat_checkin(yt, CHAT_PROMPTS[0])
+
+    print("\n=== ROTATION + DISCOVERY BOOSTS COMPLETE ===")
+    print(f"  Theme             : {slug} (idx={idx})")
+    print(f"  16:9 Broadcast ID : {id_16x9}")
+    print(f"  9:16 Broadcast ID : {id_9x16}")
+    print(f"  Playlist ID       : {pl_id}")
 
 
 if __name__ == "__main__":
