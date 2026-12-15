@@ -331,7 +331,7 @@ def post_live_chat_checkin(yt, msg_text=None):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--token-file", default=None)
-    parser.add_argument("--theme-idx", type=int, default=None, help="0-5 theme index (defaults to GITHUB_RUN_NUMBER % 6)")
+    parser.add_argument("--theme-idx", type=int, default=None, help="0-5 theme index (defaults to GITHUB_RUN_NUMBER mod 6)")
     parser.add_argument("--chat-checkin", action="store_true", help="Only post a live chat check-in prompt")
     parser.add_argument("--close-only", action="store_true", help="Only complete active broadcasts (keep PUBLIC as daytime VOD)")
     args = parser.parse_args()
