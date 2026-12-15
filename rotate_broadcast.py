@@ -7,7 +7,7 @@ Includes 4 automated YouTube Live Feed & Discovery boosts:
 2. Auto-links recent/scheduled Shorts descriptions to the active Live Broadcast URL.
 3. Automated Welcome & Study Check-In Chat Bot (`liveChatMessages.insert`).
 4. Optimized SEO tags, Music category (10), selfDeclaredMadeForKids=False, and auto-adds
-   each day's active stream to the public "24/7 Cozy Cyber-LoFi Live Radio" playlist.
+   each day's active stream to the public "Cozy Cyber-LoFi Evening Live Radio" playlist.
 """
 
 import argparse
@@ -24,8 +24,9 @@ from googleapiclient.http import MediaFileUpload
 
 CHANNEL_ID = "UCN9dBYToqkaQEP5MihFRG_Q"
 STREAM_ID_16X9 = "N9dBYToqkaQEP5MihFRG_Q1795449764065213"  # Default stream key (16:9)
-STREAM_ID_9X16 = "N9dBYToqkaQEP5MihFRG_Q1795723255731313"  # Vertical Shorts 9:16 24/7
-PLAYLIST_TITLE = "24/7 Cozy Cyber-LoFi Live Radio"
+STREAM_ID_9X16 = "N9dBYToqkaQEP5MihFRG_Q1795723255731313"  # Vertical Shorts 9:16 Evening Live
+PLAYLIST_TITLE = "Cozy Cyber-LoFi Evening Live Radio (6:30 PM – 12:30 AM IST)"
+OLD_PLAYLIST_TITLE = "24/7 Cozy Cyber-LoFi Live Radio"
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 THUMBS_DIR = os.path.join(BASE_DIR, "assets", "thumbs")
@@ -33,38 +34,38 @@ THUMBS_DIR = os.path.join(BASE_DIR, "assets", "thumbs")
 THEME_CATALOG = [
     {
         "slug": "demon",
-        "title_16x9": "24/7 Rainy Tokyo Demon Lofi 🌧️ Beats to Study / Relax / Sleep To [Live Radio]",
-        "title_9x16": "24/7 Dark Synthwave & Cyber-LoFi Radio 😈🎧 Deep Focus Beats #shorts #lofi",
+        "title_16x9": "LIVE Rainy Tokyo Demon Lofi 🌧️ Beats to Study / Relax / Sleep To [6:30 PM – 12:30 AM IST]",
+        "title_9x16": "LIVE Dark Synthwave & Cyber-LoFi 😈🎧 Evening Deep Focus Beats #shorts #lofi",
         "tags": ["dark synthwave", "demon lofi", "cyber phonk"],
     },
     {
         "slug": "snow",
-        "title_16x9": "24/7 Cozy Winter Snowfall Lofi ❄️ Soft Piano & Sleep Beats [Live Radio]",
-        "title_9x16": "24/7 Cozy Winter Snowfall Lofi ❄️ Sleep & Study Piano #shorts #lofi",
+        "title_16x9": "LIVE Cozy Winter Snowfall Lofi ❄️ Soft Piano & Sleep Beats [6:30 PM – 12:30 AM IST]",
+        "title_9x16": "LIVE Cozy Winter Snowfall Lofi ❄️ Evening Sleep & Study Piano #shorts #lofi",
         "tags": ["winter lofi", "snowfall lofi", "cozy piano"],
     },
     {
         "slug": "treehouse",
-        "title_16x9": "24/7 Rainy Rooftop Treehouse Lofi 🌧️ Cozy Rhodes Beats to Study / Sleep To [Live Radio]",
-        "title_9x16": "24/7 Rainy Rooftop Hideout Lofi 🌧️☕ Chill Study Beats #shorts #lofi",
+        "title_16x9": "LIVE Rainy Rooftop Treehouse Lofi 🌧️ Cozy Rhodes Study Beats [6:30 PM – 12:30 AM IST]",
+        "title_9x16": "LIVE Rainy Rooftop Hideout Lofi 🌧️☕ Evening Study Beats #shorts #lofi",
         "tags": ["rainy lofi", "rooftop lofi", "rhodes chillhop"],
     },
     {
         "slug": "neon",
-        "title_16x9": "24/7 Midnight Neon Cyber-LoFi 💜 Rainy Coding & Deep Work Beats [Live Radio]",
-        "title_9x16": "24/7 Neon Loft Rainy Cyber-LoFi 💜🌧️ Coding & Focus #shorts #lofi",
+        "title_16x9": "LIVE Midnight Neon Cyber-LoFi 💜 Rainy Coding & Deep Work [6:30 PM – 12:30 AM IST]",
+        "title_9x16": "LIVE Neon Loft Rainy Cyber-LoFi 💜🌧️ Evening Coding & Focus #shorts #lofi",
         "tags": ["neon lofi", "cyberpunk lofi", "coding music"],
     },
     {
         "slug": "beach",
-        "title_16x9": "24/7 Golden Ocean Waves Lofi 🌊 Peaceful Beach Beats to Relax / Study To [Live Radio]",
-        "title_9x16": "24/7 Ocean Waves & Sunlit Lofi 🌊☀️ Peaceful Chill #shorts #lofi",
+        "title_16x9": "LIVE Golden Ocean Waves Lofi 🌊 Peaceful Beach Study Beats [6:30 PM – 12:30 AM IST]",
+        "title_9x16": "LIVE Ocean Waves & Sunlit Lofi 🌊☀️ Evening Peaceful Chill #shorts #lofi",
         "tags": ["ocean waves lofi", "beach lofi", "peaceful chill"],
     },
     {
         "slug": "animeman",
-        "title_16x9": "24/7 Golden Hour Study Lofi 🎧 Deep Focus Beats for Coding / Reading / Work [Live Radio]",
-        "title_9x16": "24/7 Golden Hour Flow State Lofi 🎧☀️ Study & Coding #shorts #lofi",
+        "title_16x9": "LIVE Golden Hour Study Lofi 🎧 Deep Focus & Coding Beats [6:30 PM – 12:30 AM IST]",
+        "title_9x16": "LIVE Golden Hour Flow State Lofi 🎧☀️ Evening Study & Coding #shorts #lofi",
         "tags": ["golden hour lofi", "deep focus music", "study with me"],
     },
 ]
@@ -72,7 +73,8 @@ THEME_CATALOG = [
 BASE_TAGS = [
     "lofi hip hop radio",
     "beats to relax study to",
-    "24/7 lofi radio",
+    "live lofi radio",
+    "evening lofi radio",
     "study music",
     "sleep music",
     "anime lofi",
@@ -173,15 +175,28 @@ def unlist_completed_public_broadcasts(yt):
 
 def ensure_live_playlist(yt):
     pls = yt.playlists().list(part="id,snippet", mine=True, maxResults=50).execute().get("items", [])
+    pl_desc = "Daily 6-hour evening peak Cozy Cyber-LoFi, Rain, Study, Coding & Sleep Live Radio broadcasts (6:30 PM – 12:30 AM IST) on @CYBERMOKSHA247."
     for pl in pls:
-        if pl["snippet"]["title"].strip().lower() == PLAYLIST_TITLE.lower():
+        t = pl["snippet"]["title"].strip().lower()
+        if t == PLAYLIST_TITLE.lower():
+            return pl["id"]
+        if t == OLD_PLAYLIST_TITLE.lower():
+            yt.playlists().update(
+                part="snippet,status",
+                body={
+                    "id": pl["id"],
+                    "snippet": {"title": PLAYLIST_TITLE, "description": pl_desc},
+                    "status": {"privacyStatus": "public"},
+                },
+            ).execute()
+            print(f"[+] Renamed playlist {pl['id']} -> {PLAYLIST_TITLE}")
             return pl["id"]
     created = yt.playlists().insert(
         part="snippet,status",
         body={
             "snippet": {
                 "title": PLAYLIST_TITLE,
-                "description": "24/7 Cozy Cyber-LoFi, Rain, Study, Coding & Sleep Live Radio broadcasts on @CYBERMOKSHA247.",
+                "description": pl_desc,
             },
             "status": {"privacyStatus": "public"},
         },
@@ -260,9 +275,9 @@ def link_recent_shorts_to_live(yt, id_16x9, id_9x16):
             return
         details = yt.videos().list(part="id,snippet,contentDetails", id=",".join(vids)).execute().get("items", [])
         funnel_block = (
-            f"\n\n🔴 JOIN LIVE NOW:\n"
+            f"\n\n🔴 EVENING LIVE (6:30 PM – 12:30 AM IST):\n"
             f"• 9:16 Shorts Live: https://youtu.be/{id_9x16}\n"
-            f"• 24/7 Widescreen Radio: https://youtu.be/{id_16x9}"
+            f"• Widescreen Live Radio: https://youtu.be/{id_16x9}"
         )
         updated = 0
         for v in details:
@@ -276,7 +291,7 @@ def link_recent_shorts_to_live(yt, id_16x9, id_9x16):
             )
             if not is_short:
                 continue
-            desc = re.sub(r"\n\n🔴 JOIN LIVE NOW:.*$", "", sn.get("description", ""), flags=re.S).strip()
+            desc = re.sub(r"\n\n🔴 (JOIN LIVE NOW|EVENING LIVE \(6:30 PM – 12:30 AM IST\)):.*$", "", sn.get("description", ""), flags=re.S).strip()
             new_desc = (desc + funnel_block)[:5000]
             try:
                 yt.videos().update(
@@ -362,14 +377,15 @@ def main():
     tags = list(dict.fromkeys(BASE_TAGS + theme["tags"]))
 
     desc_16x9 = (
-        f"Welcome to @CYBERMOKSHA247 — 24/7 {slug.title()} Cyber-LoFi Radio.\n"
+        f"Welcome to @CYBERMOKSHA247 — Daily Evening {slug.title()} Cyber-LoFi Live Radio.\n"
+        f"Live every day from 6:30 PM to 12:30 AM IST (6 Hours).\n"
         f"Zero Distraction. No Mid-Roll Ads. Built for deep work, studying, coding & peaceful sleep.\n\n"
         f"What are you working on today? Drop your goal & city in live chat! 🌍☕\n"
         f"#lofi #cyberlofi #studybeats #deepwork #sleepmusic #cybermoksha"
     )
     desc_9x16 = (
-        f"24/7 Cozy {slug.title()} Cyber-LoFi Radio on @CYBERMOKSHA247!\n"
-        f"Full widescreen study & sleep mixes live on our channel.\n"
+        f"Daily Evening Cozy {slug.title()} Cyber-LoFi Live (6:30 PM – 12:30 AM IST) on @CYBERMOKSHA247!\n"
+        f"Full widescreen study & sleep mixes live every evening on our channel.\n"
         f"#shorts #lofi #cyberlofi #studybeats #cybermoksha"
     )
 
