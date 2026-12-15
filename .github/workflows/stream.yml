@@ -244,7 +244,7 @@ jobs:
             wait $P1 || true
           fi
 
-      - name: Complete Broadcasts & Archive Replays as Unlisted
+      - name: Complete Broadcasts (Keep Public Overnight as VOD)
         if: always()
         env:
           YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}

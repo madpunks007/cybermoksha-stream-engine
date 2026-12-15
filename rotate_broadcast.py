@@ -115,14 +115,15 @@ def load_youtube_client(token_file=None):
     return build("youtube", "v3", credentials=creds)
 
 
-def close_and_unlist_active_broadcasts(yt):
+def close_and_unlist_active_broadcasts(yt, unlist=True):
     res = yt.liveBroadcasts().list(
         part="id,snippet,status,contentDetails",
         broadcastStatus="active",
         maxResults=25,
     ).execute()
     active = res.get("items", [])
-    print(f"[*] Found {len(active)} active broadcast(s) to close & unlist.")
+    action_label = "close & unlist" if unlist else "complete (keeping PUBLIC as VOD)"
+    print(f"[*] Found {len(active)} active broadcast(s) to {action_label}.")
     for bc in active:
         bid = bc["id"]
         print(f"  -> Completing active broadcast: {bid}")
@@ -130,15 +131,44 @@ def close_and_unlist_active_broadcasts(yt):
             yt.liveBroadcasts().transition(broadcastStatus="complete", id=bid, part="id,status").execute()
         except Exception as e:
             print(f"     [!] transition(complete) warning for {bid}: {e}")
-        try:
-            yt.videos().update(
-                part="status",
-                body={"id": bid, "status": {"privacyStatus": "unlisted", "selfDeclaredMadeForKids": False}},
-            ).execute()
-            print(f"     [+] Archived {bid} as UNLISTED (views & watch-hours preserved).")
-        except Exception as e:
-            print(f"     [!] unlisted update warning for {bid}: {e}")
+        if unlist:
+            try:
+                yt.videos().update(
+                    part="status",
+                    body={"id": bid, "status": {"privacyStatus": "unlisted", "selfDeclaredMadeForKids": False}},
+                ).execute()
+                print(f"     [+] Archived {bid} as UNLISTED (views & watch-hours preserved).")
+            except Exception as e:
+                print(f"     [!] unlisted update warning for {bid}: {e}")
+        else:
+            print(f"     [+] Completed {bid} — kept PUBLIC as daytime VOD until next evening stream.")
     return len(active)
+
+
+def unlist_completed_public_broadcasts(yt):
+    """Switch any previous completed PUBLIC live stream replays to UNLISTED when a new stream starts."""
+    res = yt.liveBroadcasts().list(
+        part="id,snippet,status",
+        broadcastStatus="completed",
+        maxResults=50,
+    ).execute()
+    completed = res.get("items", [])
+    unlisted_count = 0
+    for bc in completed:
+        bid = bc["id"]
+        privacy = bc.get("status", {}).get("privacyStatus", "")
+        if privacy == "public":
+            try:
+                yt.videos().update(
+                    part="status",
+                    body={"id": bid, "status": {"privacyStatus": "unlisted", "selfDeclaredMadeForKids": False}},
+                ).execute()
+                print(f"  [+] Unlisted previous public replay: {bid} ({bc.get('snippet', {}).get('title', '')[:60]})")
+                unlisted_count += 1
+            except Exception as e:
+                print(f"  [!] unlist warning for completed replay {bid}: {e}")
+    print(f"[*] Unlisted {unlisted_count} previous public completed broadcast(s).")
+    return unlisted_count
 
 
 def ensure_live_playlist(yt):
@@ -303,7 +333,7 @@ def main():
     parser.add_argument("--token-file", default=None)
     parser.add_argument("--theme-idx", type=int, default=None, help="0-5 theme index (defaults to GITHUB_RUN_NUMBER % 6)")
     parser.add_argument("--chat-checkin", action="store_true", help="Only post a live chat check-in prompt")
-    parser.add_argument("--close-only", action="store_true", help="Only complete and unlist currently active broadcasts")
+    parser.add_argument("--close-only", action="store_true", help="Only complete active broadcasts (keep PUBLIC as daytime VOD)")
     args = parser.parse_args()
 
     yt = load_youtube_client(token_file=args.token_file)
@@ -315,8 +345,8 @@ def main():
     print(f"[*] Authenticated as {items[0]['snippet']['title']} ({CHANNEL_ID})")
 
     if args.close_only:
-        count = close_and_unlist_active_broadcasts(yt)
-        print(f"[+] Close-only complete: {count} active broadcast(s) transitioned and unlisted.")
+        count = close_and_unlist_active_broadcasts(yt, unlist=False)
+        print(f"[+] Close-only complete: {count} active broadcast(s) completed and kept PUBLIC as VOD.")
         return
 
     if args.chat_checkin:
@@ -344,7 +374,8 @@ def main():
     )
 
     print(f"[*] Rotating to theme [{idx}]: {slug} (thumbs: {os.path.basename(thumb_16x9)} / {os.path.basename(thumb_9x16)})")
-    close_and_unlist_active_broadcasts(yt)
+    close_and_unlist_active_broadcasts(yt, unlist=True)
+    unlist_completed_public_broadcasts(yt)
     id_16x9 = create_and_bind_broadcast(yt, theme["title_16x9"], desc_16x9, tags, STREAM_ID_16X9, thumbnail_path=thumb_16x9)
     id_9x16 = create_and_bind_broadcast(yt, theme["title_9x16"], desc_9x16, tags + ["shorts"], STREAM_ID_9X16, thumbnail_path=thumb_9x16)
 
