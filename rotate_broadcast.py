@@ -1,5 +1,6 @@
 """
-24-Hour Fresh YouTube Broadcast Rotation + Discovery Boost Engine for CYBERMOKSHA.
+Daily 6-Hour Evening Peak YouTube Broadcast Rotation + Discovery Boost Engine for CYBERMOKSHA.
+Runs daily 6:30 PM IST (13:00 UTC) -> 12:30 AM IST (19:00 UTC).
 
 Includes 4 automated YouTube Live Feed & Discovery boosts:
 1. Theme-matched high-CTR Title & Custom Thumbnail (`assets/thumbs/thumb_<theme>.jpg`).
@@ -121,7 +122,7 @@ def close_and_unlist_active_broadcasts(yt):
         maxResults=25,
     ).execute()
     active = res.get("items", [])
-    print(f"[*] Found {len(active)} active broadcast(s) to rotate.")
+    print(f"[*] Found {len(active)} active broadcast(s) to close & unlist.")
     for bc in active:
         bid = bc["id"]
         print(f"  -> Completing active broadcast: {bid}")
@@ -137,6 +138,7 @@ def close_and_unlist_active_broadcasts(yt):
             print(f"     [+] Archived {bid} as UNLISTED (views & watch-hours preserved).")
         except Exception as e:
             print(f"     [!] unlisted update warning for {bid}: {e}")
+    return len(active)
 
 
 def ensure_live_playlist(yt):
@@ -301,6 +303,7 @@ def main():
     parser.add_argument("--token-file", default=None)
     parser.add_argument("--theme-idx", type=int, default=None, help="0-5 theme index (defaults to GITHUB_RUN_NUMBER % 6)")
     parser.add_argument("--chat-checkin", action="store_true", help="Only post a live chat check-in prompt")
+    parser.add_argument("--close-only", action="store_true", help="Only complete and unlist currently active broadcasts")
     args = parser.parse_args()
 
     yt = load_youtube_client(token_file=args.token_file)
@@ -310,6 +313,11 @@ def main():
         print(f"[-] ERROR: Channel mismatch. Expected {CHANNEL_ID}, got {items}")
         sys.exit(3)
     print(f"[*] Authenticated as {items[0]['snippet']['title']} ({CHANNEL_ID})")
+
+    if args.close_only:
+        count = close_and_unlist_active_broadcasts(yt)
+        print(f"[+] Close-only complete: {count} active broadcast(s) transitioned and unlisted.")
+        return
 
     if args.chat_checkin:
         post_live_chat_checkin(yt)

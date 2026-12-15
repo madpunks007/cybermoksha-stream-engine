@@ -1,4 +1,4 @@
-name: 24/7 CYBERMOKSHA Dual-Stream Engine (16:9 + 9:16 Shorts Live)
+name: CYBERMOKSHA Daily 6-Hour Evening Stream (6:30 PM - 12:30 AM IST)
 
 on:
   workflow_dispatch:
@@ -14,147 +14,22 @@ on:
           - 'week2_daily'
           - 'week1_daily'
       auto_reconnect:
-        description: 'Auto-Reconnect on RTMP Drop (24/7 Forever)'
+        description: 'Reconnect on brief RTMP drop within the 6-hour window'
         required: true
         default: true
         type: boolean
       rotate_now:
-        description: 'Rotate 24h YouTube Live Broadcasts Only (does not restart FFmpeg)'
+        description: 'Rotate YouTube Live Broadcasts Only (does not start FFmpeg)'
         required: false
         default: false
         type: boolean
   schedule:
-    # Autonomous Watchdog: runs every 15 minutes independently of the stream concurrency lock
-    - cron: '*/15 * * * *'
+    # Daily 6:30 PM IST (13:00 UTC) -> runs for 6 hours until 12:30 AM IST (19:00 UTC)
+    - cron: '0 13 * * *'
 
 jobs:
-  watchdog:
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Verify GitHub Runner & Live YouTube Broadcast Health
-        env:
-          GH_PAT: ${{ secrets.GH_PAT }}
-        run: |
-          python3 - << 'EOF'
-          import urllib.request, json, os, time
-          from datetime import datetime, timezone
-
-          pat = os.environ.get('GH_PAT', '') or os.environ.get('GITHUB_TOKEN', '')
-          gh_headers = {
-              'Authorization': f'Bearer {pat}',
-              'Accept': 'application/vnd.github+json',
-              'User-Agent': 'CyberMoksha-Watchdog'
-          }
-          repo = 'madpunks007/cybermoksha-stream-engine'
-          current_run_id = int(os.environ.get('GITHUB_RUN_ID', '0'))
-
-          def gh_api(path, method='GET', body=None):
-              url = f'https://api.github.com/repos/{repo}/{path}'
-              data = json.dumps(body).encode() if body is not None else None
-              req = urllib.request.Request(url, data=data, headers=gh_headers, method=method)
-              with urllib.request.urlopen(req, timeout=15) as r:
-                  raw = r.read().decode()
-                  return json.loads(raw) if raw else {}
-
-          active = []
-          for st in ('in_progress', 'queued', 'pending', 'waiting', 'requested'):
-              res = gh_api(f'actions/workflows/stream.yml/runs?status={st}&per_page=10')
-              for r in res.get('workflow_runs', []):
-                  if r['id'] != current_run_id and r.get('event') != 'schedule':
-                      active.append(r)
-
-          is_yt_live = False
-          yt_vid = None
-          try:
-              yt_req = urllib.request.Request(
-                  'https://www.youtube.com/channel/UCN9dBYToqkaQEP5MihFRG_Q/live',
-                  headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
-              )
-              html = urllib.request.urlopen(yt_req, timeout=15).read().decode('utf-8', 'ignore')
-              is_yt_live = '"isLive":true' in html or '"isLiveNow":true' in html
-              idx = html.find('"videoId":"')
-              if idx != -1:
-                  yt_vid = html[idx+11:idx+22]
-          except Exception as e:
-              print(f'[!] YouTube HTTP probe error: {e}')
-              is_yt_live = True
-
-          print(f'[*] Active stream runs: {[r["id"] for r in active]} | YouTube isLive={is_yt_live} (vid={yt_vid})')
-
-          now = datetime.now(timezone.utc)
-          dispatch_body = {'ref': 'main', 'inputs': {'stream_mode': 'v4_dual', 'auto_reconnect': 'true'}}
-          if not active:
-              print('[!] No active stream runner found! Dispatching new dual-stream runner immediately...')
-              gh_api('actions/workflows/stream.yml/dispatches', method='POST', body=dispatch_body)
-          else:
-              oldest_age_sec = max(
-                  (now - datetime.fromisoformat(r['created_at'].replace('Z', '+00:00'))).total_seconds()
-                  for r in active
-              )
-              if oldest_age_sec > 300 and not is_yt_live:
-                  print('[!] Runner active >5m but YouTube reports OFFLINE (likely 12h split or stall)! Auto-recovering...')
-                  for r in active:
-                      try:
-                          gh_api(f'actions/runs/{r["id"]}/cancel', method='POST')
-                      except Exception:
-                          pass
-                  time.sleep(5)
-                  gh_api('actions/workflows/stream.yml/dispatches', method='POST', body=dispatch_body)
-              else:
-                  print('[+] Stream healthy! Watchdog exiting cleanly.')
-          EOF
-
-      - name: Check Daily Rotation & Hourly Chat Check-In Windows
-        id: rotation_window
-        run: |
-          HOUR=$(date -u +%H)
-          MIN=$(date -u +%M)
-          if [ "$HOUR" = "13" ] && [ "$MIN" -lt 15 ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "chat=false" >> "$GITHUB_OUTPUT"
-            echo "[*] Inside 13:00-13:14 UTC daily rotation window (${HOUR}:${MIN} UTC)."
-          elif [ "$MIN" -lt 15 ]; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "chat=true" >> "$GITHUB_OUTPUT"
-            echo "[*] Inside hourly live chat check-in window (${HOUR}:${MIN} UTC)."
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "chat=false" >> "$GITHUB_OUTPUT"
-            echo "[*] Outside rotation/chat windows (current UTC: ${HOUR}:${MIN})."
-          fi
-
-      - name: Checkout Code for Rotation or Chat Check-In
-        if: steps.rotation_window.outputs.run == 'true' || steps.rotation_window.outputs.chat == 'true'
-        uses: actions/checkout@v4
-
-      - name: Run 24-Hour Fresh Broadcast Rotation
-        if: steps.rotation_window.outputs.run == 'true'
-        env:
-          YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
-        run: |
-          if [ -z "$YOUTUBE_OAUTH_TOKEN_JSON" ]; then
-            echo "[!] YOUTUBE_OAUTH_TOKEN_JSON secret is not set — skipping."
-            exit 0
-          fi
-          pip install -q google-api-python-client google-auth google-auth-httplib2
-          python3 rotate_broadcast.py
-
-      - name: Post Hourly Live Chat Study Check-In
-        if: steps.rotation_window.outputs.chat == 'true'
-        env:
-          YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
-        run: |
-          if [ -z "$YOUTUBE_OAUTH_TOKEN_JSON" ]; then
-            echo "[!] YOUTUBE_OAUTH_TOKEN_JSON secret is not set — skipping."
-            exit 0
-          fi
-          pip install -q google-api-python-client google-auth google-auth-httplib2
-          python3 rotate_broadcast.py --chat-checkin
-
   rotate:
-    if: (github.event_name == 'schedule' && endsWith(github.event.schedule, '13 * * *')) || (github.event_name == 'workflow_dispatch' && inputs.rotate_now == true)
+    if: github.event_name == 'workflow_dispatch' && inputs.rotate_now == true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -172,9 +47,9 @@ jobs:
           python3 rotate_broadcast.py
 
   stream:
-    if: github.event_name != 'schedule'
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.rotate_now != true)
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 375
     concurrency:
       group: cybermoksha-single-stream
       cancel-in-progress: false
@@ -246,37 +121,35 @@ jobs:
 
           echo "SELECTED_VIDEO=$VIDEO" >> $GITHUB_ENV
           echo "STREAM_MODE=$MODE" >> $GITHUB_ENV
+          echo "THEME_IDX=$THEME_IDX" >> $GITHUB_ENV
           wget -q --show-progress "https://${DOMAIN}/${REPO}/releases/download/${RELEASE_TAG}/${VIDEO}" || gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$VIDEO"
           ls -lh "$VIDEO"
 
-      - name: Broadcast Dual 16:9 + 9:16 Vertical Shorts Live
+      - name: Start Fresh Daily YouTube Broadcasts (Matching Theme)
+        env:
+          YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
+        run: |
+          if [ -z "$YOUTUBE_OAUTH_TOKEN_JSON" ]; then
+            echo "[!] YOUTUBE_OAUTH_TOKEN_JSON secret is not set — skipping broadcast rotation."
+            exit 0
+          fi
+          pip install -q google-api-python-client google-auth google-auth-httplib2
+          python3 rotate_broadcast.py --theme-idx "$THEME_IDX"
+
+      - name: Broadcast Dual 16:9 + 9:16 Vertical Shorts Live (6 Hours)
         env:
           YOUTUBE_STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
           YOUTUBE_VERTICAL_STREAM_KEY: ${{ secrets.YOUTUBE_VERTICAL_STREAM_KEY }}
-          GH_PAT: ${{ secrets.GH_PAT }}
         run: |
           if [ -z "$YOUTUBE_STREAM_KEY" ]; then
             echo "[-] ERROR: YOUTUBE_STREAM_KEY secret is not set!"
             exit 1
           fi
 
-          TOTAL_DURATION=20700   # 5 hours 45 minutes (<6h for clean VOD archival!)
+          TOTAL_DURATION=21600   # Exact 6 hours: 6:30 PM IST -> 12:30 AM IST
           START_TIME=$(date +%s)
           TARGET_END=$((START_TIME + TOTAL_DURATION))
           HOST="a.rtmp.youtube.com"
-
-          (
-            SLEEP_SECS=$((TOTAL_DURATION - 60))
-            if [ $SLEEP_SECS -gt 0 ]; then
-              sleep $SLEEP_SECS
-              curl -s -f -X POST \
-                -H "Accept: application/vnd.github+json" \
-                -H "Authorization: Bearer ${GH_PAT}" \
-                "https://api.github.com/repos/madpunks007/cybermoksha-stream-engine/actions/workflows/stream.yml/dispatches" \
-                -d '{"ref":"main","inputs":{"stream_mode":"v4_dual","auto_reconnect":"true"}}' && touch /tmp/early_dispatched || true
-            fi
-          ) &
-          DISPATCH_PID=$!
 
           if [ "$STREAM_MODE" = "v4_dual" ]; then
             VIDEO_16X9="$SELECTED_VIDEO"
@@ -285,7 +158,7 @@ jobs:
           else
             VIDEO_16X9="assets/study.mp4"
             VIDEO_9X16="assets/sleep.mp4"
-            FILTER_9X16="[1:v]fps=30,split=2[bg_src][fg_src];[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,gblur=sigma=35[bg];[fg_src]scale=1080:-2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='24/7 SLEEP & LOFI RADIO':fontcolor=white:fontsize=54:x=(w-text_w)/2:y=190:shadowcolor=black@0.85:shadowx=2:shadowy=2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='Full Study & Ambient Mixes on Channel':fontcolor=#cbd5e1:fontsize=30:x=(w-text_w)/2:y=268:shadowcolor=black@0.85:shadowx=2:shadowy=2,setsar=1,format=yuv420p[out_9x16]"
+            FILTER_9X16="[1:v]fps=30,split=2[bg_src][fg_src];[bg_src]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,gblur=sigma=35[bg];[fg_src]scale=1080:-2,setsar=1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='EVENING SLEEP & LOFI RADIO':fontcolor=white:fontsize=54:x=(w-text_w)/2:y=190:shadowcolor=black@0.85:shadowx=2:shadowy=2,drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf:text='Full Study & Ambient Mixes on Channel':fontcolor=#cbd5e1:fontsize=30:x=(w-text_w)/2:y=268:shadowcolor=black@0.85:shadowx=2:shadowy=2,setsar=1,format=yuv420p[out_9x16]"
           fi
           AUTO_RECONNECT="${{ github.event.inputs.auto_reconnect || 'true' }}"
 
@@ -294,7 +167,7 @@ jobs:
               NOW=$(date +%s)
               REMAINING=$((TARGET_END - NOW))
               if [ $REMAINING -le 15 ]; then
-                echo "[+] 16:9 Stream cycle reached ($REMAINING s left). Handing over."
+                echo "[+] 16:9 6-hour evening stream complete ($REMAINING s left)."
                 break
               fi
               echo "[*] 16:9 Study Stream Live (${VIDEO_16X9}) | ${REMAINING}s remaining..."
@@ -316,7 +189,7 @@ jobs:
               NOW=$(date +%s)
               REMAINING=$((TARGET_END - NOW))
               if [ $REMAINING -le 15 ]; then
-                echo "[+] 9:16 Shorts Stream cycle reached ($REMAINING s left). Handing over."
+                echo "[+] 9:16 6-hour evening Shorts stream complete ($REMAINING s left)."
                 break
               fi
               echo "[*] 9:16 Shorts Stream Live (${VIDEO_9X16} centered + blurred bg) | ${REMAINING}s remaining..."
@@ -344,17 +217,14 @@ jobs:
             wait $P1 || true
           fi
 
-          wait $DISPATCH_PID 2>/dev/null || true
-
-      - name: Fail-Safe Auto-Restart Relay (Self-Chaining)
-        if: always() && !cancelled()
+      - name: Complete Broadcasts & Archive Replays as Unlisted
+        if: always()
         env:
-          GH_PAT: ${{ secrets.GH_PAT }}
+          YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
         run: |
-          if [ ! -f /tmp/early_dispatched ]; then
-            curl -s -X POST \
-              -H "Accept: application/vnd.github+json" \
-              -H "Authorization: Bearer ${GH_PAT}" \
-              "https://api.github.com/repos/madpunks007/cybermoksha-stream-engine/actions/workflows/stream.yml/dispatches" \
-              -d '{"ref":"main","inputs":{"stream_mode":"v4_dual","auto_reconnect":"true"}}' || true
+          if [ -z "$YOUTUBE_OAUTH_TOKEN_JSON" ]; then
+            echo "[!] YOUTUBE_OAUTH_TOKEN_JSON secret is not set — skipping broadcast cleanup."
+            exit 0
           fi
+          pip install -q google-api-python-client google-auth google-auth-httplib2
+          python3 rotate_broadcast.py --close-only
