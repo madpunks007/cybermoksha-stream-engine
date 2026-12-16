@@ -24,8 +24,8 @@ on:
         default: false
         type: boolean
   schedule:
-    # Daily 6:30 PM IST (13:00 UTC) -> runs for 6 hours until 12:30 AM IST (19:00 UTC)
-    - cron: '0 13 * * *'
+    # Daily 6:15 PM IST (12:45 UTC) with strict evening window guard (12:00-13:59 UTC / 5:30-7:30 PM IST)
+    - cron: '45 12 * * *'
 
 jobs:
   rotate:
@@ -49,16 +49,30 @@ jobs:
   stream:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.rotate_now != true)
     runs-on: ubuntu-latest
-    timeout-minutes: 375
+    timeout-minutes: 358
     concurrency:
       group: cybermoksha-single-stream
       cancel-in-progress: false
 
     steps:
+      - name: Verify Evening Peak Window (Prevent Late Daytime Cron Runs)
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            UTC_HOUR=$(date -u +%H)
+            if [ "$UTC_HOUR" != "12" ] && [ "$UTC_HOUR" != "13" ]; then
+              echo "[!] GitHub cron fired late at ${UTC_HOUR}:xx UTC (outside 12:00-13:59 UTC / 5:30-7:30 PM IST window). Skipping cleanly so daytime VOD stays untouched!"
+              echo "SKIP_STREAM=true" >> $GITHUB_ENV
+              exit 0
+            fi
+          fi
+          echo "SKIP_STREAM=false" >> $GITHUB_ENV
+
       - name: Checkout Code
+        if: env.SKIP_STREAM != 'true'
         uses: actions/checkout@v4
 
       - name: Verify FFmpeg & Fonts
+        if: env.SKIP_STREAM != 'true'
         run: |
           if ! command -v ffmpeg &> /dev/null || [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf ]; then
             sudo apt-get update -y && sudo apt-get install -y ffmpeg fonts-dejavu-core
@@ -66,6 +80,7 @@ jobs:
           ffmpeg -version | head -n 1
 
       - name: Select Cycle Theme Master Video (v4.0 Branded Rotation)
+        if: env.SKIP_STREAM != 'true'
         run: |
           MODE="${{ github.event.inputs.stream_mode || 'v4_dual' }}"
           DAY_NUM=$(date +%u)
@@ -128,6 +143,7 @@ jobs:
           ls -lh "$VIDEO" intro_5min.mp4 outro.mp4
 
       - name: Start Fresh Daily YouTube Broadcasts (Matching Theme)
+        if: env.SKIP_STREAM != 'true'
         env:
           YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
         run: |
@@ -138,7 +154,8 @@ jobs:
           pip install -q google-api-python-client google-auth google-auth-httplib2
           python3 rotate_broadcast.py --theme-idx "$THEME_IDX"
 
-      - name: Broadcast Dual 16:9 + 9:16 Vertical Shorts Live (6 Hours)
+      - name: Broadcast Dual 16:9 + 9:16 Vertical Shorts Live (Evening Peak)
+        if: env.SKIP_STREAM != 'true'
         env:
           YOUTUBE_STREAM_KEY: ${{ secrets.YOUTUBE_STREAM_KEY }}
           YOUTUBE_VERTICAL_STREAM_KEY: ${{ secrets.YOUTUBE_VERTICAL_STREAM_KEY }}
@@ -148,7 +165,7 @@ jobs:
             exit 1
           fi
 
-          TOTAL_DURATION=21600   # Exact 6 hours: 6:30 PM IST -> 12:30 AM IST
+          TOTAL_DURATION=21000   # 5h 50m (finishes cleanly under GitHub's 360m runner limit!)
           START_TIME=$(date +%s)
           TARGET_END=$((START_TIME + TOTAL_DURATION))
           HOST="a.rtmp.youtube.com"
@@ -245,7 +262,7 @@ jobs:
           fi
 
       - name: Complete Broadcasts (Keep Public Overnight as VOD)
-        if: always()
+        if: always() && env.SKIP_STREAM != 'true'
         env:
           YOUTUBE_OAUTH_TOKEN_JSON: ${{ secrets.YOUTUBE_OAUTH_TOKEN_JSON }}
         run: |
