@@ -24,8 +24,9 @@ on:
         default: false
         type: boolean
   schedule:
-    # Daily 6:15 PM IST (12:45 UTC) with strict evening window guard (12:00-13:59 UTC / 5:30-7:30 PM IST)
-    - cron: '45 12 * * *'
+    # Two staggered evening crons (6:00 PM & 6:30 PM IST) so at least one fires in the evening window
+    - cron: '30 12 * * *'
+    - cron: '0 13 * * *'
 
 jobs:
   rotate:
@@ -55,17 +56,53 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - name: Verify Evening Peak Window (Prevent Late Daytime Cron Runs)
+      - name: Verify Evening Peak Window (Prevent Late Daytime Cron Runs & Duplicates)
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            UTC_HOUR=$(date -u +%H)
-            if [ "$UTC_HOUR" != "12" ] && [ "$UTC_HOUR" != "13" ]; then
-              echo "[!] GitHub cron fired late at ${UTC_HOUR}:xx UTC (outside 12:00-13:59 UTC / 5:30-7:30 PM IST window). Skipping cleanly so daytime VOD stays untouched!"
-              echo "SKIP_STREAM=true" >> $GITHUB_ENV
-              exit 0
-            fi
-          fi
-          echo "SKIP_STREAM=false" >> $GITHUB_ENV
+          python3 - << 'EOF'
+          import json, os, urllib.request
+          from datetime import datetime, timezone
+
+          now = datetime.now(timezone.utc)
+          event = os.environ.get('GITHUB_EVENT_NAME', '')
+          if event == 'schedule':
+              if now.hour not in (12, 13, 14):
+                  print(f'[!] GitHub cron fired late at {now.strftime("%H:%M UTC")} (outside 12:00-14:59 UTC / 5:30-8:30 PM IST). Skipping cleanly!')
+                  with open(os.environ['GITHUB_ENV'], 'a') as f:
+                      f.write('SKIP_STREAM=true\n')
+                  raise SystemExit(0)
+
+              # Prevent duplicate run if 6:00 PM cron / manual trigger already started today's evening stream
+              pat = os.environ.get('GH_PAT', '') or os.environ.get('GITHUB_TOKEN', '')
+              if pat:
+                  req = urllib.request.Request(
+                      'https://api.github.com/repos/madpunks007/cybermoksha-stream-engine/actions/workflows/stream.yml/runs?per_page=6',
+                      headers={'Authorization': f'Bearer {pat}', 'Accept': 'application/vnd.github+json', 'User-Agent': 'CyberMoksha'}
+                  )
+                  try:
+                      with urllib.request.urlopen(req, timeout=15) as r:
+                          runs = json.loads(r.read().decode()).get('workflow_runs', [])
+                      cur_id = int(os.environ.get('GITHUB_RUN_ID', '0'))
+                      cutoff = now.replace(hour=12, minute=0, second=0, microsecond=0)
+                      for run in runs:
+                          if run['id'] == cur_id:
+                              continue
+                          created = datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
+                          if created >= cutoff and (run['status'] == 'in_progress' or run.get('conclusion') in ('success', 'cancelled')):
+                              print(f'[!] Evening stream run {run["id"]} already ran/running today ({run["created_at"]}). Skipping duplicate!')
+                              with open(os.environ['GITHUB_ENV'], 'a') as f:
+                                  f.write('SKIP_STREAM=true\n')
+                              raise SystemExit(0)
+                  except SystemExit:
+                      raise
+                  except Exception as e:
+                      print('[!] Run check warning (proceeding):', e)
+
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('SKIP_STREAM=false\n')
+          print(f'[+] Evening window verified ({now.strftime("%H:%M UTC")}). Proceeding with stream!')
+          EOF
 
       - name: Checkout Code
         if: env.SKIP_STREAM != 'true'
@@ -165,7 +202,24 @@ jobs:
             exit 1
           fi
 
-          TOTAL_DURATION=21000   # 5h 50m (finishes cleanly under GitHub's 360m runner limit!)
+          # End cleanly around 12:30 AM IST (19:00 UTC) and always stay under 21000s (<360m GitHub runner limit)
+          UTC_HOUR=$(date -u +%H)
+          if [ "$UTC_HOUR" -ge 12 ] && [ "$UTC_HOUR" -lt 19 ]; then
+            TARGET_19=$(date -u -d "today 19:00:00" +%s)
+            NOW_S=$(date +%s)
+            CALC_DUR=$((TARGET_19 - NOW_S - 180))
+            if [ $CALC_DUR -lt 900 ]; then
+              CALC_DUR=900
+            fi
+            if [ $CALC_DUR -gt 21000 ]; then
+              TOTAL_DURATION=21000
+            else
+              TOTAL_DURATION=$CALC_DUR
+            fi
+          else
+            TOTAL_DURATION=21000
+          fi
+          echo "[*] Planned stream duration: ${TOTAL_DURATION}s (ending ~12:30 AM IST / 19:00 UTC)"
           START_TIME=$(date +%s)
           TARGET_END=$((START_TIME + TOTAL_DURATION))
           HOST="a.rtmp.youtube.com"
